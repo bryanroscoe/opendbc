@@ -6,7 +6,7 @@ from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
-from opendbc.car.hyundai.values import CAR, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, \
+from opendbc.car.hyundai.values import CAR, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                          PLATFORM_CODE_ECUS, HYUNDAI_VERSION_REQUEST_LONG, \
                                          HyundaiFlags, get_platform_codes, HyundaiSafetyFlags, match_fw_to_car_fuzzy
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
@@ -69,6 +69,29 @@ class TestHyundaiFingerprint(unittest.TestCase):
         fingerprint[1][RADAR_START_ADDR] = 8
       CP = CarInterface.get_params(CAR.HYUNDAI_SONATA, fingerprint, [], False, False, False)
       assert CP.radarUnavailable != radar
+
+  def test_alt_buttons_detection(self):
+    # LFA steering cars: alt buttons when CRUISE_BUTTONS (0x1cf) is missing
+    for has_std_buttons in (True, False):
+      fingerprint = gen_empty_fingerprint()
+      if has_std_buttons:
+        fingerprint[0][0x1cf] = 8
+      CP = CarInterface.get_params(CAR.KIA_EV6, fingerprint, [], False, False, False)
+      assert bool(CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS) != has_std_buttons
+
+    # LKA steering cars: only known platforms, an intermittent 0x1cf must not change existing cars
+    for car_model in (CAR.KIA_EV6, CAR.KIA_CARNIVAL_2025):
+      for has_std_buttons in (True, False):
+        fingerprint = gen_empty_fingerprint()
+        fingerprint[CanBus(None, fingerprint).CAM] = {0x110: 32}  # LKAS_ALT
+        fingerprint[1][0x1aa] = 16
+        if has_std_buttons:
+          fingerprint[1][0x1cf] = 8
+        CP = CarInterface.get_params(car_model, fingerprint, [], False, False, False)
+        assert CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+        alt_buttons = car_model in CANFD_LKA_STEER_ALT_BUTTONS_CAR and not has_std_buttons
+        assert bool(CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS) == alt_buttons
+        assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS) == alt_buttons
 
   def test_alternate_limits(self):
     # Alternate lateral control limits, for high torque cars, verify Panda safety mode flag is set
