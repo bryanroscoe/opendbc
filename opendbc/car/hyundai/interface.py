@@ -1,6 +1,6 @@
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags
+from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_LKA_STEER_ALT_BUTTONS_CAR
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.disable_ecu import disable_ecu
@@ -56,10 +56,18 @@ class CarInterface(CarInterfaceBase):
           ret.flags |= HyundaiFlags.CANFD_LKA_STEER_MSG_ALT.value
       else:
         # no LKA steering
-        if 0x1cf not in fingerprint[CAN.ECAN]:
-          ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
         if not ret.flags & HyundaiFlags.CANFD_RADAR_SCC:
           ret.flags |= HyundaiFlags.CANFD_CAMERA_SCC.value
+
+      # Some cars only have the alt buttons message. On LKA steering cars this is only enabled for known
+      # platforms, since 0x1cf can briefly stop transmitting during fingerprinting on existing cars.
+      if 0x1cf not in fingerprint[CAN.ECAN] and (not lka_steering or candidate in CANFD_LKA_STEER_ALT_BUTTONS_CAR):
+        ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
+
+      # TODO: ccNC cars need the CCNC_0x161/CCNC_0x162 HUD messages, and LKAS_ALT is missing from the LKA steering
+      #  longitudinal TX messages
+      if candidate == CAR.KIA_CARNIVAL_2025:
+        ret.alphaLongitudinalAvailable = False
 
       # Some LKA steering cars have alternative messages for gear checks
       # ICE cars do not have 0x130; GEARS message on 0x40 or 0x70 instead
