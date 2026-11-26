@@ -1,12 +1,14 @@
 import unittest
 
-from opendbc.car import gen_empty_fingerprint
+from opendbc.can import CANPacker, CANParser
+from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.structs import CarParams
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.hyundai import hyundaicanfd
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
-from opendbc.car.hyundai.values import CAR, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
+from opendbc.car.hyundai.values import CAR, DBC, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                          PLATFORM_CODE_ECUS, HYUNDAI_VERSION_REQUEST_LONG, \
                                          HyundaiFlags, get_platform_codes, HyundaiSafetyFlags, match_fw_to_car_fuzzy
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
@@ -92,6 +94,33 @@ class TestHyundaiFingerprint(unittest.TestCase):
         alt_buttons = car_model in CANFD_LKA_STEER_ALT_BUTTONS_CAR and not has_std_buttons
         assert bool(CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS) == alt_buttons
         assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS) == alt_buttons
+
+  def test_lka_steer_acc_cancel(self):
+    # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[CanBus(None, fingerprint).CAM] = {0x110: 32}  # LKAS_ALT
+    CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)
+    CAN = CanBus(CP)
+    packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
+    parser = CANParser(DBC[CP.carFingerprint][Bus.pt], [("SCC_CONTROL", 0)], CAN.ECAN)
+
+    stock = {"COUNTER": 7, "ACCMode": 1, "VSetDis": 60, "SET_ME_2": 4, "SET_ME_3": 3, "SET_ME_TMP_64": 100,
+             "JerkLowerLimit": 5.0, "DISTANCE_SETTING": 3, "MainMode_ACC": 1, "aReqRaw": 1.0, "aReqValue": 1.0}
+    stock_frame = packer.make_can_msg("SCC_CONTROL", CAN.ECAN, stock)
+    parser.update([(1, [stock_frame])])
+    cruise_info = dict(parser.vl["SCC_CONTROL"])
+
+    addr, dat, bus = hyundaicanfd.create_acc_cancel(packer, CP, CAN, cruise_info)
+    parser.update([(2, [(addr, dat, bus)])])
+    cancel = parser.vl["SCC_CONTROL"]
+    assert bus == CAN.ECAN
+    for sig, val in cruise_info.items():
+      if sig == "ACCMode":
+        assert cancel[sig] == 4
+      elif sig in ("aReqRaw", "aReqValue"):
+        assert cancel[sig] == 0
+      elif sig != "CHECKSUM":
+        assert cancel[sig] == val, sig
 
   def test_alternate_limits(self):
     # Alternate lateral control limits, for high torque cars, verify Panda safety mode flag is set
