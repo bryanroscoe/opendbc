@@ -439,5 +439,41 @@ class TestHyundaiCanfdLFASteeringLongAltButtons(TestHyundaiCanfdLFASteeringLongB
     pass
 
 
+# ccNC with openpilot longitudinal (2025 Kia Carnival HDA I): openpilot drives the camera's cruise HUD, and the camera
+# keeps sending ADRV_0x160
+@parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
+class TestHyundaiCanfdLFASteeringCcncLong(TestHyundaiCanfdLFASteeringLongBase, TestHyundaiCanfdLFASteeringAltButtonsBase):
+
+  TX_MSGS = [[0x12A, 0], [0x1A0, 0], [0x1CF, 2], [0x1E0, 0], [0x161, 0], [0x162, 0], [0xEA, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x1A0, 0x161, 0x162), 2: (0xEA,)}
+  FWD_BLACKLISTED_ADDRS = {2: [0x12A, 0x1E0, 0x1A0, 0x161, 0x162], 0: [0xEA]}
+  MAX_TORQUE_LOOKUP = [0], [384]
+
+  @classmethod
+  def setUpClass(cls):
+    if cls.__name__ == "TestHyundaiCanfdLFASteeringCcncLong":
+      raise unittest.SkipTest
+    super().setUpClass()
+
+  @property
+  def SAFETY_PARAM(self):
+    return (HyundaiSafetyFlags.LONG | HyundaiSafetyFlags.CANFD_ALT_BUTTONS | HyundaiSafetyFlags.CANFD_CCNC |
+            HyundaiSafetyFlags.CANFD_ALT_LIMITS | self.EXTRA_SAFETY_PARAM)
+
+  def test_acc_cancel(self):
+    # Alt buttons does not use SCC_CONTROL to cancel if longitudinal
+    pass
+
+  def test_ccnc_tx(self):
+    for name, bus in (("CCNC_0x161", 0), ("CCNC_0x162", 0), ("MDPS", 2)):
+      for controls_allowed in (True, False):
+        with self.subTest(msg=name, controls_allowed=controls_allowed):
+          self.safety.set_controls_allowed(controls_allowed)
+          self.assertTrue(self._tx(self.packer.make_can_msg_safety(name, bus, {})))
+
+  def test_adrv_0x160_not_sent(self):
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("ADRV_0x160", 0, {})))
+
 if __name__ == "__main__":
   unittest.main()
