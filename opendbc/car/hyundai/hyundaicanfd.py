@@ -147,7 +147,7 @@ CCNC_STOP_DISTANCE_V = [3.5, 6.0]  # m
 def create_ccnc_hud(packer, CAN, CP, msg_161, msg_162, lat_active, enabled, cruise_available, gas_override,
                     set_speed, hud_control, v_ego):
   # The camera's cluster HUD, with the lane keeping icons and lane lines following openpilot
-  values_161 = dict(msg_161)
+  values_161 = {k: v for k, v in msg_161.items() if k != "COUNTER"}
   values_161.update({
     "LKA_ICON": 4 if lat_active else 3,
     "LFA_ICON": 2 if lat_active else 0,
@@ -162,7 +162,7 @@ def create_ccnc_hud(packer, CAN, CP, msg_161, msg_162, lat_active, enabled, crui
   if values_161.get("ALERTS_2") == 5:
     values_161.update({"ALERTS_2": 0, "SOUNDS_2": 0})
 
-  values_162 = dict(msg_162)
+  values_162 = {k: v for k, v in msg_162.items() if k != "COUNTER"}
 
   # With openpilot longitudinal the camera's own cruise stays off, so its cruise display is replaced,
   # matching what the camera shows with stock cruise: off, standby, engaged and gas override
