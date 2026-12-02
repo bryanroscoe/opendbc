@@ -162,6 +162,24 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     .has_steer_req_tolerance = true,
   };
 
+  // heavier cars (2025 Kia Carnival) that saturate at 270 in ordinary turns, same rates
+  const TorqueSteeringLimits HYUNDAI_CANFD_ALT_STEERING_LIMITS = {
+    .max_torque = 384,
+    .max_rt_delta = 112,
+    .max_rate_up = 2,
+    .max_rate_down = 3,
+    .driver_torque_allowance = 250,
+    .driver_torque_multiplier = 2,
+    .type = TorqueDriverLimited,
+
+    // the EPS faults when the steering angle is above a certain threshold for too long. to prevent this,
+    // we allow setting torque actuation bit to 0 while maintaining the requested torque value for two consecutive frames
+    .min_valid_request_frames = 89,
+    .max_invalid_request_frames = 2,
+    .min_valid_request_rt_interval = 810000,  // 810ms; a ~10% buffer on cutting every 90 frames
+    .has_steer_req_tolerance = true,
+  };
+
   bool tx = true;
 
   // steering
@@ -170,7 +188,8 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     int desired_torque = from_offset((GET_BYTES_LE(msg, 5, 2) >> 1U) & 0x7FFU, 1024);
     bool steer_req = GET_BIT(msg, 52U);
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, HYUNDAI_CANFD_STEERING_LIMITS)) {
+    const TorqueSteeringLimits limits = safety_setup.hyundai_canfd_alt_limits ? HYUNDAI_CANFD_ALT_STEERING_LIMITS : HYUNDAI_CANFD_STEERING_LIMITS;
+    if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
       tx = false;
     }
   }
@@ -229,6 +248,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   const uint16_t HYUNDAI_PARAM_CANFD_LKA_STEER_MSG_ALT = 128;
   const uint16_t HYUNDAI_PARAM_CANFD_ALT_BUTTONS = 32;
   const uint16_t HYUNDAI_PARAM_CANFD_CCNC = 1024;
+  const uint16_t HYUNDAI_PARAM_CANFD_ALT_LIMITS = 2048;
 
   static const CanMsg HYUNDAI_CANFD_LKA_STEER_MSG_TX_MSGS[] = {
     HYUNDAI_CANFD_LKA_STEER_MSG_COMMON_TX_MSGS(0, 1)
@@ -289,6 +309,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   safety_setup.hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
   safety_setup.hyundai_canfd_lka_steer_msg_alt = GET_FLAG(param, HYUNDAI_PARAM_CANFD_LKA_STEER_MSG_ALT);
   safety_setup.hyundai_canfd_ccnc = GET_FLAG(param, HYUNDAI_PARAM_CANFD_CCNC);
+  safety_setup.hyundai_canfd_alt_limits = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_LIMITS);
 
   const unsigned int gas = hyundai_canfd_gas_rx_index();
   safety_config ret;
