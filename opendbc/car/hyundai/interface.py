@@ -69,9 +69,8 @@ class CarInterface(CarInterfaceBase):
       if not lka_steering and candidate in CANFD_CCNC_CAR and 0x161 in fingerprint[CAN.CAM] and 0x162 in fingerprint[CAN.CAM]:
         ret.flags |= HyundaiFlags.CCNC.value
 
-      # TODO: openpilot longitudinal on ccNC needs the CCNC_0x161/CCNC_0x162 cruise HUD, and LKAS_ALT is missing from
-      #  the LKA steering longitudinal TX messages
-      if candidate == CAR.KIA_CARNIVAL_2025:
+      # TODO: LKA steering (HDA II) longitudinal needs LKAS_ALT in its TX messages and the ccNC cruise HUD
+      if candidate == CAR.KIA_CARNIVAL_2025 and lka_steering:
         ret.alphaLongitudinalAvailable = False
 
       # Some LKA steering cars have alternative messages for gear checks

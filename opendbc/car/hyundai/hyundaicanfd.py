@@ -138,7 +138,14 @@ def create_ccnc_mdps(packer, CAN, mdps):
   return packer.make_can_msg("MDPS", CAN.CAM, values)
 
 
-def create_ccnc_hud(packer, CAN, msg_161, msg_162, lat_active):
+CCNC_DISTANCE_MAX = 204.6  # m, the camera's "no target" distance
+CCNC_T_FOLLOW = {1: 1.25, 2: 1.45, 3: 1.75}  # s, openpilot's following time for each distance setting
+CCNC_STOP_DISTANCE_BP = [0.0, 5.0]  # m/s
+CCNC_STOP_DISTANCE_V = [3.5, 6.0]  # m
+
+
+def create_ccnc_hud(packer, CAN, CP, msg_161, msg_162, lat_active, enabled, cruise_available, gas_override,
+                    set_speed, hud_control, v_ego):
   # The camera's cluster HUD, with the lane keeping icons and lane lines following openpilot
   values_161 = dict(msg_161)
   values_161.update({
@@ -154,9 +161,49 @@ def create_ccnc_hud(packer, CAN, msg_161, msg_162, lat_active):
   # suppress "consider taking a break" and its chime, openpilot does driver monitoring
   if values_161.get("ALERTS_2") == 5:
     values_161.update({"ALERTS_2": 0, "SOUNDS_2": 0})
+
+  values_162 = dict(msg_162)
+
+  # With openpilot longitudinal the camera's own cruise stays off, so its cruise display is replaced,
+  # matching what the camera shows with stock cruise: off, standby, engaged and gas override
+  if CP.openpilotLongitudinalControl:
+    active = enabled and not gas_override
+    lead = active and hud_control.leadVisible
+    speed = round(set_speed)
+    t_follow = CCNC_T_FOLLOW.get(hud_control.leadDistanceBars, CCNC_T_FOLLOW[2])
+    stop_distance = float(np.interp(v_ego, CCNC_STOP_DISTANCE_BP, CCNC_STOP_DISTANCE_V))
+    target_distance = float(np.clip(t_follow * v_ego + stop_distance, 0.0, CCNC_DISTANCE_MAX))
+
+    if enabled:
+      setspeed, setspeed_hud = (3, 2) if active else (3, 3)
+    elif cruise_available:
+      setspeed, setspeed_hud = 1, 1
+    else:
+      setspeed, setspeed_hud = 0, 0
+
+    values_161.update({
+      "SETSPEED": setspeed,
+      "SETSPEED_HUD": setspeed_hud,
+      # openpilot's highest set speed is 145 km/h (90 mph), above it the set speed is unset and shown blank
+      "SETSPEED_SPEED": speed if setspeed and 0 < speed <= 145 else 255,
+      "DISTANCE": hud_control.leadDistanceBars if setspeed else 0,
+      "DISTANCE_SPACING": 1 if active else 0,
+      "DISTANCE_LEAD": 2 if lead else 0,
+      "DISTANCE_CAR": 2 if enabled else 1 if cruise_available else 0,
+      "TARGET": 1 if active else 0,
+      "TARGET_DISTANCE": target_distance if active else CCNC_DISTANCE_MAX,
+    })
+    # the camera reports no lead with its cruise off, and openpilot doesn't pass the lead distance down,
+    # so the lead is drawn at the gap openpilot is holding
+    values_162.update({
+      "LEAD": 2 if lead else 0,
+      "LEAD_DISTANCE": target_distance if lead else CCNC_DISTANCE_MAX,
+      "LEAD_LATERAL": 0,
+    })
+
   return [
     packer.make_can_msg("CCNC_0x161", CAN.ECAN, values_161),
-    packer.make_can_msg("CCNC_0x162", CAN.ECAN, dict(msg_162)),
+    packer.make_can_msg("CCNC_0x162", CAN.ECAN, values_162),
   ]
 
 

@@ -189,7 +189,9 @@ class CarController(CarControllerBase):
     if self.CP.flags & HyundaiFlags.CCNC:
       can_sends.append(hyundaicanfd.create_ccnc_mdps(self.packer, self.CAN, CS.mdps))
       if self.frame % 5 == 0:
-        can_sends.extend(hyundaicanfd.create_ccnc_hud(self.packer, self.CAN, CS.ccnc_161, CS.ccnc_162, CC.latActive))
+        can_sends.extend(hyundaicanfd.create_ccnc_hud(self.packer, self.CAN, self.CP, CS.ccnc_161, CS.ccnc_162, CC.latActive,
+                                                      CC.enabled, CS.out.cruiseState.available, CC.cruiseControl.override,
+                                                      set_speed_in_units, hud_control, CS.out.vEgo))
     elif self.frame % 5 == 0 and (not lka_steering or lka_steering_long):
       can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled))
 
@@ -200,7 +202,8 @@ class CarController(CarControllerBase):
     if self.CP.openpilotLongitudinalControl:
       if lka_steering:
         can_sends.extend(hyundaicanfd.create_adrv_messages(self.packer, self.CAN, self.frame))
-      else:
+      elif not self.CP.flags & HyundaiFlags.CCNC:
+        # the ccNC camera keeps sending ADRV_0x160
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, CC.enabled, self.accel_last, accel, stopping, CC.cruiseControl.override,

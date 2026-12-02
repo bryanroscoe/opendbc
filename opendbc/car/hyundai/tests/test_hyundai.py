@@ -2,7 +2,7 @@ import unittest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint
-from opendbc.car.structs import CarParams
+from opendbc.car.structs import CarControl, CarParams
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai import hyundaicanfd
@@ -121,6 +121,70 @@ class TestHyundaiFingerprint(unittest.TestCase):
           ccnc = car_model == CAR.KIA_CARNIVAL_2025 and has_ccnc and not lka_steering
           assert bool(CP.flags & HyundaiFlags.CCNC) == ccnc
           assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CCNC) == ccnc
+
+  def test_ccnc_longitudinal(self):
+    # openpilot longitudinal is available on ccNC LFA steering, not yet on the LKA steering (HDA II) Carnival
+    for lka_steering in (True, False):
+      fingerprint = gen_empty_fingerprint()
+      cam = CanBus(None, fingerprint).CAM
+      fingerprint[cam].update({0x161: 32, 0x162: 32})
+      if lka_steering:
+        fingerprint[cam][0x110] = 32
+      CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], True, False, False)
+      assert CP.alphaLongitudinalAvailable != lka_steering
+      assert CP.openpilotLongitudinalControl != lka_steering
+      assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.LONG) != lka_steering
+
+  def test_ccnc_hud(self):
+    # The cruise display follows openpilot with openpilot longitudinal, and is the camera's own otherwise
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[CanBus(None, fingerprint).CAM].update({0x161: 32, 0x162: 32})
+    packer = CANPacker(DBC[CAR.KIA_CARNIVAL_2025][Bus.pt])
+    stock_161 = {"SETSPEED": 1, "SETSPEED_HUD": 1, "SETSPEED_SPEED": 40, "DISTANCE": 4, "ALERTS_2": 5, "SOUNDS_2": 1}
+    stock_162 = {"LEAD": 1, "LEAD_DISTANCE": 30.0, "SPEEDLIMIT": 45}
+
+    def hud(long, enabled=True, available=True, override=False, lead=True, set_speed=55.0):
+      CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], long, False, False)
+      assert CP.openpilotLongitudinalControl == long
+      CAN = CanBus(CP)
+      hud_control = CarControl.HUDControl(leadVisible=lead, leadDistanceBars=3)
+      msgs = hyundaicanfd.create_ccnc_hud(packer, CAN, CP, stock_161, stock_162, enabled, enabled, available, override,
+                                          set_speed, hud_control, 20.0)
+      parser = CANParser(DBC[CP.carFingerprint][Bus.pt], [("CCNC_0x161", 0), ("CCNC_0x162", 0)], CAN.ECAN)
+      parser.update([(1, msgs)])
+      return parser.vl["CCNC_0x161"], parser.vl["CCNC_0x162"]
+
+    # stock cruise: the camera's cruise display and lead pass through, the break alert is suppressed
+    m161, m162 = hud(False)
+    assert (m161["SETSPEED"], m161["SETSPEED_SPEED"], m161["DISTANCE"], m161["LFA_ICON"]) == (1, 40, 4, 2)
+    assert (m161["ALERTS_2"], m161["SOUNDS_2"]) == (0, 0)
+    assert (m162["LEAD"], m162["LEAD_DISTANCE"], m162["SPEEDLIMIT"]) == (1, 30.0, 45)
+
+    # openpilot longitudinal engaged, following a lead at the gap for 3 bars: 1.75 s * 20 m/s + 6 m
+    m161, m162 = hud(True)
+    assert (m161["SETSPEED"], m161["SETSPEED_HUD"], m161["SETSPEED_SPEED"], m161["DISTANCE"]) == (3, 2, 55, 3)
+    assert (m161["DISTANCE_SPACING"], m161["DISTANCE_LEAD"], m161["DISTANCE_CAR"], m161["TARGET"]) == (1, 2, 2, 1)
+    assert abs(m161["TARGET_DISTANCE"] - 41.0) < 0.1 and abs(m162["LEAD_DISTANCE"] - 41.0) < 0.1
+    assert (m162["LEAD"], m162["SPEEDLIMIT"]) == (2, 45)
+
+    # no lead
+    m161, m162 = hud(True, lead=False)
+    assert (m161["DISTANCE_LEAD"], m162["LEAD"]) == (0, 0) and abs(m162["LEAD_DISTANCE"] - 204.6) < 0.1
+
+    # gas override
+    m161, m162 = hud(True, override=True)
+    assert (m161["SETSPEED"], m161["SETSPEED_HUD"], m161["DISTANCE_SPACING"], m161["TARGET"], m162["LEAD"]) == (3, 3, 0, 0, 0)
+
+    # standby, and an unset speed (255 km/h, 158 mph) is blank
+    m161, m162 = hud(True, enabled=False)
+    assert (m161["SETSPEED"], m161["SETSPEED_HUD"], m161["SETSPEED_SPEED"], m161["DISTANCE_CAR"], m161["LFA_ICON"]) == (1, 1, 55, 1, 0)
+    for unset in (158.0, 255.0):
+      m161, _ = hud(True, enabled=False, set_speed=unset)
+      assert m161["SETSPEED_SPEED"] == 255
+
+    # cruise unavailable
+    m161, m162 = hud(True, enabled=False, available=False)
+    assert (m161["SETSPEED"], m161["SETSPEED_SPEED"], m161["DISTANCE"], m161["DISTANCE_CAR"], m162["LEAD"]) == (0, 255, 0, 0, 0)
 
   def test_lka_steer_acc_cancel(self):
     # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields

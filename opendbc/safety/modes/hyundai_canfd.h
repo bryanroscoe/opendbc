@@ -304,6 +304,12 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
     {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
 
+// ccNC: the camera's cluster HUD is replaced, and the camera gets the MDPS status with the torque interface idle
+#define HYUNDAI_CANFD_CCNC_TX_MSGS \
+  {0x161, 0, 32, .check_relay = true},  /* CCNC_0x161 */ \
+  {0x162, 0, 32, .check_relay = true},  /* CCNC_0x162 */ \
+  {0xEA,  2, 24, .check_relay = true},  /* MDPS */       \
+
   hyundai_common_init(param);
 
   safety_setup.hyundai_canfd_alt_buttons = GET_FLAG(param, HYUNDAI_PARAM_CANFD_ALT_BUTTONS);
@@ -350,13 +356,23 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(true)
       };
 
+      // ccNC: the camera keeps sending ADRV_0x160, openpilot drives the camera's cruise HUD instead
+      static const CanMsg hyundai_canfd_lfa_steering_camera_scc_ccnc_long_tx_msgs[] = {
+        HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2)
+        HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0)
+        HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, true)
+        HYUNDAI_CANFD_CCNC_TX_MSGS
+      };
+
       if (safety_setup.hyundai_canfd_alt_buttons) {
         SET_RX_CHECKS(hyundai_canfd_alt_buttons_long_rx_checks[gas], ret);
       } else {
         SET_RX_CHECKS(hyundai_canfd_long_rx_checks[gas], ret);
       }
 
-      if (safety_setup.hyundai_camera_scc) {
+      if (safety_setup.hyundai_camera_scc && safety_setup.hyundai_canfd_ccnc) {
+        SET_TX_MSGS(hyundai_canfd_lfa_steering_camera_scc_ccnc_long_tx_msgs, ret);
+      } else if (safety_setup.hyundai_camera_scc) {
         SET_TX_MSGS(hyundai_canfd_lfa_steering_camera_scc_tx_msgs, ret);
       } else {
         SET_TX_MSGS(HYUNDAI_CANFD_LFA_STEERING_LONG_TX_MSGS, ret);
@@ -435,12 +451,9 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(false)
       };
 
-      // ccNC: the camera's cluster HUD is replaced, and the camera gets the MDPS status with the torque interface idle
       static const CanMsg hyundai_canfd_lfa_steering_camera_scc_ccnc_tx_msgs[] = {
         HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(false)
-        {0x161, 0, 32, .check_relay = true},  // CCNC_0x161
-        {0x162, 0, 32, .check_relay = true},  // CCNC_0x162
-        {0xEA,  2, 24, .check_relay = true},  // MDPS
+        HYUNDAI_CANFD_CCNC_TX_MSGS
       };
 
       if (safety_setup.hyundai_canfd_ccnc) {
