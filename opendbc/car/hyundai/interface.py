@@ -1,6 +1,7 @@
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_LKA_STEER_ALT_BUTTONS_CAR
+from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
+                                       CANFD_CCNC_CAR
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.disable_ecu import disable_ecu
@@ -64,8 +65,12 @@ class CarInterface(CarInterfaceBase):
       if 0x1cf not in fingerprint[CAN.ECAN] and (not lka_steering or candidate in CANFD_LKA_STEER_ALT_BUTTONS_CAR):
         ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
 
-      # TODO: ccNC cars need the CCNC_0x161/CCNC_0x162 HUD messages, and LKAS_ALT is missing from the LKA steering
-      #  longitudinal TX messages
+      # ccNC LFA steering cars: the camera sends the cluster HUD and watches the MDPS, see HyundaiFlags.CCNC
+      if not lka_steering and candidate in CANFD_CCNC_CAR and 0x161 in fingerprint[CAN.CAM] and 0x162 in fingerprint[CAN.CAM]:
+        ret.flags |= HyundaiFlags.CCNC.value
+
+      # TODO: openpilot longitudinal on ccNC needs the CCNC_0x161/CCNC_0x162 cruise HUD, and LKAS_ALT is missing from
+      #  the LKA steering longitudinal TX messages
       if candidate == CAR.KIA_CARNIVAL_2025:
         ret.alphaLongitudinalAvailable = False
 
@@ -90,6 +95,8 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_ALT_BUTTONS.value
       if ret.flags & HyundaiFlags.CANFD_CAMERA_SCC:
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CAMERA_SCC.value
+      if ret.flags & HyundaiFlags.CCNC:
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_CCNC.value
 
     else:
       # Shared configuration for non CAN-FD cars

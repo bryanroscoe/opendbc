@@ -175,6 +175,32 @@ class TestHyundaiCanfdLFASteeringAltButtons(TestHyundaiCanfdLFASteeringAltButton
   pass
 
 
+# ccNC (e.g. 2025 Kia Carnival HDA I): camera SCC, alt buttons, and the camera's cluster HUD and MDPS view are replaced
+@parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
+class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase):
+
+  TX_MSGS = [[0x12A, 0], [0x1A0, 1], [0x1CF, 0], [0x1E0, 0], [0x161, 0], [0x162, 0], [0xEA, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x161, 0x162), 2: (0xEA,)}  # LFA, LFAHDA_CLUSTER, CCNC HUD, MDPS
+  FWD_BLACKLISTED_ADDRS = {2: [0x12A, 0x1E0, 0x161, 0x162], 0: [0xEA]}
+
+  @classmethod
+  def setUpClass(cls):
+    if cls.__name__ == "TestHyundaiCanfdLFASteeringCcnc":
+      raise unittest.SkipTest
+    super().setUpClass()
+
+  @property
+  def SAFETY_PARAM(self):
+    return HyundaiSafetyFlags.CANFD_ALT_BUTTONS | HyundaiSafetyFlags.CANFD_CCNC | self.EXTRA_SAFETY_PARAM
+
+  def test_ccnc_tx(self):
+    for name, bus in (("CCNC_0x161", 0), ("CCNC_0x162", 0), ("MDPS", 2)):
+      for controls_allowed in (True, False):
+        with self.subTest(msg=name, controls_allowed=controls_allowed):
+          self.safety.set_controls_allowed(controls_allowed)
+          self.assertTrue(self._tx(self.packer.make_can_msg_safety(name, bus, {})))
+
+
 class TestHyundaiCanfdLKASteeringStdButtonsBase(TestHyundaiCanfdBase):
   def test_no_acc_cancel(self):
     # LKA steering cars with CRUISE_BUTTONS cancel with buttons, SCC_CONTROL must not be sent without longitudinal

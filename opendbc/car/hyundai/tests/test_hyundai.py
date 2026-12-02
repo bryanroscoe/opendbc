@@ -95,6 +95,22 @@ class TestHyundaiFingerprint(unittest.TestCase):
         assert bool(CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS) == alt_buttons
         assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS) == alt_buttons
 
+  def test_ccnc_detection(self):
+    # ccNC handling is only for known LFA steering platforms whose camera sends CCNC_0x161/CCNC_0x162
+    for car_model in (CAR.KIA_EV6, CAR.KIA_CARNIVAL_2025):
+      for has_ccnc in (True, False):
+        for lka_steering in (True, False):
+          fingerprint = gen_empty_fingerprint()
+          cam = CanBus(None, fingerprint).CAM
+          if has_ccnc:
+            fingerprint[cam].update({0x161: 32, 0x162: 32})
+          if lka_steering:
+            fingerprint[cam][0x110] = 32
+          CP = CarInterface.get_params(car_model, fingerprint, [], False, False, False)
+          ccnc = car_model == CAR.KIA_CARNIVAL_2025 and has_ccnc and not lka_steering
+          assert bool(CP.flags & HyundaiFlags.CCNC) == ccnc
+          assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_CCNC) == ccnc
+
   def test_lka_steer_acc_cancel(self):
     # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields
     fingerprint = gen_empty_fingerprint()
