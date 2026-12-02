@@ -66,6 +66,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEER_MSG_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  CANFD_CCNC = 1024
 
 
 # Hyundai/Kia/Genesis SCC (Smart Cruise Control) and steering architecture:
@@ -148,6 +149,10 @@ class HyundaiFlags(IntFlag):
   ALT_LIMITS_2 = 2 ** 26
 
   HAS_BSM = 2 ** 27  # blind spot monitoring
+
+  # ccNC (connected car navigation cockpit) cars with LFA steering: the camera sends the cluster's HUD in
+  # CCNC_0x161/CCNC_0x162 and faults if it sees the MDPS steering for someone else
+  CCNC = 2 ** 28
 
 
 @dataclass
@@ -731,6 +736,9 @@ PART_NUMBER_FW_PATTERN = re.compile(b'(?<=[0-9][.,][0-9]{2} )([0-9]{5}[-/]?[A-Z]
 
 # LKA steering (HDA II) cars that only have the alt buttons message (CRUISE_BUTTONS_ALT)
 CANFD_LKA_STEER_ALT_BUTTONS_CAR = {CAR.KIA_CARNIVAL_2025}
+
+# ccNC handling is validated on these LFA steering platforms
+CANFD_CCNC_CAR = {CAR.KIA_CARNIVAL_2025}
 
 # We've seen both ICE and hybrid for these platforms, and they have hybrid descriptors (e.g. MQ4 vs MQ4H)
 CANFD_FUZZY_WHITELIST = {CAR.KIA_SORENTO_4TH_GEN, CAR.KIA_SORENTO_HEV_4TH_GEN, CAR.KIA_K8_HEV_1ST_GEN,
