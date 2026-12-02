@@ -105,6 +105,17 @@ class TestHyundaiCanfdBase(hyundai_common.HyundaiButtonBase, common.CarSafetyTes
     self._rx(self.packer.make_can_msg_safety("SCC_CONTROL", self.SCC_BUS, {"ACCMode": 2}))
     self.assertTrue(self.safety.get_cruise_engaged_prev())
 
+  def test_ccnc_tx(self):
+    # Full-length ccNC TX messages (32/24 B) are allowed only when CANFD_CCNC is active on LFA camera-SCC
+    ccnc = (bool(self.SAFETY_PARAM & HyundaiSafetyFlags.CANFD_CCNC) and
+            not self.SAFETY_PARAM & HyundaiSafetyFlags.CANFD_LKA_STEER_MSG and
+            bool(self.SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC))
+    for name, bus in (("CCNC_0x161", 0), ("CCNC_0x162", 0), ("MDPS", 2)):
+      for controls_allowed in (True, False):
+        with self.subTest(msg=name, controls_allowed=controls_allowed):
+          self.safety.set_controls_allowed(controls_allowed)
+          self.assertEqual(ccnc, self._tx(self.packer.make_can_msg_safety(name, bus, {})))
+
 
 class TestHyundaiCanfdLFASteeringBase(TestHyundaiCanfdBase):
 
@@ -179,7 +190,7 @@ class TestHyundaiCanfdLFASteeringAltButtons(TestHyundaiCanfdLFASteeringAltButton
 @parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
 class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase):
 
-  TX_MSGS = [[0x12A, 0], [0x1A0, 1], [0x1CF, 0], [0x1E0, 0], [0x161, 0], [0x162, 0], [0xEA, 2]]
+  TX_MSGS = [[0x12A, 0], [0x1A0, 0], [0x1CF, 2], [0x1E0, 0], [0x161, 0], [0x162, 0], [0xEA, 2]]
   RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x161, 0x162), 2: (0xEA,)}  # LFA, LFAHDA_CLUSTER, CCNC HUD, MDPS
   FWD_BLACKLISTED_ADDRS = {2: [0x12A, 0x1E0, 0x161, 0x162], 0: [0xEA]}
 
@@ -193,12 +204,10 @@ class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase)
   def SAFETY_PARAM(self):
     return HyundaiSafetyFlags.CANFD_ALT_BUTTONS | HyundaiSafetyFlags.CANFD_CCNC | self.EXTRA_SAFETY_PARAM
 
-  def test_ccnc_tx(self):
-    for name, bus in (("CCNC_0x161", 0), ("CCNC_0x162", 0), ("MDPS", 2)):
-      for controls_allowed in (True, False):
-        with self.subTest(msg=name, controls_allowed=controls_allowed):
-          self.safety.set_controls_allowed(controls_allowed)
-          self.assertTrue(self._tx(self.packer.make_can_msg_safety(name, bus, {})))
+  def test_adrv_0x160_not_allowed(self):
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+      self.assertFalse(self._tx(self.packer.make_can_msg_safety("ADRV_0x160", 0, {})))
 
 
 # 2025 Kia Carnival: ccNC with the higher CAN FD steering torque limit
@@ -265,10 +274,10 @@ GAS_COMBOS = [
 
 LKA_STEER_MSG_COMBOS = [
   # LKAS, CAM_0x2A4
-  {"STEER_MSG": "LKAS", "LKA_SAFETY_PARAM": 0, "TX_MSGS": [[0x50, 0], [0x2A4, 0], [0x1CF, 1], [0x1A0, 1]],
+  {"STEER_MSG": "LKAS", "LKA_SAFETY_PARAM": 0, "TX_MSGS": [[0x50, 0], [0x2A4, 0], [0x1A0, 1]],
    "RELAY_MALFUNCTION_ADDRS": {0: (0x50, 0x2A4)}, "FWD_BLACKLISTED_ADDRS": {2: [0x50, 0x2A4]}},
   # LKAS_ALT, CAM_0x362
-  {"STEER_MSG": "LKAS_ALT", "LKA_SAFETY_PARAM": HyundaiSafetyFlags.CANFD_LKA_STEER_MSG_ALT, "TX_MSGS": [[0x110, 0], [0x362, 0], [0x1CF, 1], [0x1A0, 1]],
+  {"STEER_MSG": "LKAS_ALT", "LKA_SAFETY_PARAM": HyundaiSafetyFlags.CANFD_LKA_STEER_MSG_ALT, "TX_MSGS": [[0x110, 0], [0x362, 0], [0x1A0, 1]],
    "RELAY_MALFUNCTION_ADDRS": {0: (0x110, 0x362)}, "FWD_BLACKLISTED_ADDRS": {2: [0x110, 0x362]}},
 ]
 
@@ -308,12 +317,14 @@ class TestHyundaiCanfdLKASteeringAltButtons(TestHyundaiCanfdBase):
 
   def test_button_sends(self):
     """
-      No button send allowed with alt buttons.
+      No button send allowed with alt buttons (neither CRUISE_BUTTONS_ALT nor CRUISE_BUTTONS).
     """
     for enabled in (True, False):
       for btn in range(8):
         self.safety.set_controls_allowed(enabled)
+        self.safety.set_cruise_engaged_prev(enabled)
         self.assertFalse(self._tx(self._button_msg(btn)))
+        self.assertFalse(self._tx(TestHyundaiCanfdBase._button_msg(self, btn, bus=self.PT_BUS)))
 
   def test_std_buttons_not_used_for_engagement(self):
     # 0x1cf must not count as a button press when the car is configured for alt buttons
@@ -329,6 +340,24 @@ class TestHyundaiCanfdLKASteeringAltButtons(TestHyundaiCanfdBase):
       self.assertFalse(self._tx(self._acc_cancel_msg(True, accel_raw=1)))
       self.assertFalse(self._tx(self._acc_cancel_msg(True, accel_val=1)))
       self.assertFalse(self._tx(self._acc_cancel_msg(False)))
+
+
+# 2025 Kia Carnival HDA II: LKA steering with alt buttons and the higher CAN FD steering torque limit
+@parameterized_class(LKA_STEER_ALT_BUTTONS_COMBOS)
+class TestHyundaiCanfdLKASteeringAltButtonsAltLimits(TestHyundaiCanfdLKASteeringAltButtons):
+
+  MAX_TORQUE_LOOKUP = [0], [384]
+
+  @classmethod
+  def setUpClass(cls):
+    if cls.__name__ == "TestHyundaiCanfdLKASteeringAltButtonsAltLimits":
+      raise unittest.SkipTest
+    super().setUpClass()
+
+  @property
+  def SAFETY_PARAM(self):
+    return (HyundaiSafetyFlags.CANFD_LKA_STEER_MSG | HyundaiSafetyFlags.CANFD_ALT_BUTTONS |
+            HyundaiSafetyFlags.CANFD_ALT_LIMITS | self.LKA_SAFETY_PARAM | self.GAS_SAFETY_PARAM)
 
 
 class TestHyundaiCanfdLKASteeringLongEV(hyundai_common.HyundaiLongitudinalBase, TestHyundaiCanfdLKASteeringEV):
@@ -463,13 +492,6 @@ class TestHyundaiCanfdLFASteeringCcncLong(TestHyundaiCanfdLFASteeringLongBase, T
   def test_acc_cancel(self):
     # Alt buttons does not use SCC_CONTROL to cancel if longitudinal
     pass
-
-  def test_ccnc_tx(self):
-    for name, bus in (("CCNC_0x161", 0), ("CCNC_0x162", 0), ("MDPS", 2)):
-      for controls_allowed in (True, False):
-        with self.subTest(msg=name, controls_allowed=controls_allowed):
-          self.safety.set_controls_allowed(controls_allowed)
-          self.assertTrue(self._tx(self.packer.make_can_msg_safety(name, bus, {})))
 
   def test_adrv_0x160_not_sent(self):
     self.safety.set_controls_allowed(True)
