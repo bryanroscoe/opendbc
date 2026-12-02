@@ -186,6 +186,68 @@ class TestHyundaiFingerprint(unittest.TestCase):
     m161, m162 = hud(True, enabled=False, available=False)
     assert (m161["SETSPEED"], m161["SETSPEED_SPEED"], m161["DISTANCE"], m161["DISTANCE_CAR"], m162["LEAD"]) == (0, 255, 0, 0, 0)
 
+  def test_ccnc_messages(self):
+    # ccNC MDPS/HUD copies auto-increment alive counters instead of mirroring asynchronous camera counters
+    fingerprint = gen_empty_fingerprint()
+    cam = CanBus(None, fingerprint).CAM
+    fingerprint[cam].update({0x161: 32, 0x162: 32})
+    CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)
+    CAN = CanBus(CP)
+    packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
+    parser_ecan = CANParser(DBC[CP.carFingerprint][Bus.pt], [("CCNC_0x161", 0), ("CCNC_0x162", 0)], CAN.ECAN)
+    parser_cam = CANParser(DBC[CP.carFingerprint][Bus.pt], [("MDPS", 0)], CAN.CAM)
+
+    mdps_in = {"COUNTER": 42, "MDPS_LkaToiActvSta": 1, "MDPS_LkaToiUnblSta": 0, "MDPS_StrTqSnsrVal": 120}
+    msg_161_in = {"COUNTER": 7, "SETSPEED_SPEED": 45, "ALERTS_2": 5, "SOUNDS_2": 2, "DAW_ICON": 1}
+    msg_162_in = {"COUNTER": 9, "SPEEDLIMIT": 40, "COUNTRY": 7}
+
+    mdps_counters, c161_counters, c162_counters = [], [], []
+    for step, (lat_active, in_cnt) in enumerate(((True, 7), (True, 7), (False, 9))):
+      mdps_in["COUNTER"] = in_cnt
+      msg_161_in["COUNTER"] = in_cnt
+      msg_162_in["COUNTER"] = in_cnt
+
+      mdps_msg = hyundaicanfd.create_ccnc_mdps(packer, CAN, mdps_in)
+      parser_cam.update([(step + 1, [mdps_msg])])
+      mdps_out = parser_cam.vl["MDPS"]
+      assert mdps_msg[2] == CAN.CAM
+      assert mdps_out["MDPS_LkaToiActvSta"] == 0
+      assert mdps_out["MDPS_LkaToiUnblSta"] == 1
+      assert mdps_out["MDPS_StrTqSnsrVal"] == 120
+      mdps_counters.append(int(mdps_out["COUNTER"]))
+
+      hud_msgs = hyundaicanfd.create_ccnc_hud(packer, CAN, CP, msg_161_in, msg_162_in, lat_active, lat_active, True, False,
+                                              0.0, CarControl.HUDControl(), 0.0)
+      parser_ecan.update([(step + 1, hud_msgs)])
+      out_161 = parser_ecan.vl["CCNC_0x161"]
+      out_162 = parser_ecan.vl["CCNC_0x162"]
+      assert [m[2] for m in hud_msgs] == [CAN.ECAN, CAN.ECAN]
+      assert out_161["LKA_ICON"] == (4 if lat_active else 3)
+      assert out_161["LFA_ICON"] == (2 if lat_active else 0)
+      assert out_161["LANELINE_LEFT"] == (6 if lat_active else 0)
+      assert out_161["LANELINE_RIGHT"] == (6 if lat_active else 0)
+      assert out_161["CENTERLINE"] == (1 if lat_active else 0)
+      assert out_161["DAW_ICON"] == 0
+      assert out_161["ALERTS_2"] == 0
+      assert out_161["SOUNDS_2"] == 0
+      assert out_161["SETSPEED_SPEED"] == 45
+      assert out_162["SPEEDLIMIT"] == 40
+      assert out_162["COUNTRY"] == 7
+      c161_counters.append(int(out_161["COUNTER"]))
+      c162_counters.append(int(out_162["COUNTER"]))
+
+    assert mdps_counters == [0, 1, 2]
+    assert c161_counters == [0, 1, 2]
+    assert c162_counters == [0, 1, 2]
+
+    # Non-DAW alerts on ALERTS_2 are preserved
+    msg_161_other = {**msg_161_in, "ALERTS_2": 3, "SOUNDS_2": 1}
+    hud_msgs = hyundaicanfd.create_ccnc_hud(packer, CAN, CP, msg_161_other, msg_162_in, True, True, True, False, 0.0,
+                                            CarControl.HUDControl(), 0.0)
+    parser_ecan.update([(10, hud_msgs)])
+    assert parser_ecan.vl["CCNC_0x161"]["ALERTS_2"] == 3
+    assert parser_ecan.vl["CCNC_0x161"]["SOUNDS_2"] == 1
+
   def test_lka_steer_acc_cancel(self):
     # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields
     fingerprint = gen_empty_fingerprint()
