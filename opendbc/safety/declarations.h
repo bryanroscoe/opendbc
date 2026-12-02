@@ -374,6 +374,7 @@ typedef struct {
   bool hyundai_canfd_alt_buttons;
   bool hyundai_canfd_lka_steer_msg_alt;
   bool hyundai_canfd_ccnc;
+  bool hyundai_canfd_alt_limits;
 
   bool nissan_alt_eps;
 

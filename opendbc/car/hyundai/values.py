@@ -25,7 +25,8 @@ class CarControllerParams:
     self.STEER_STEP = 1  # 100 Hz
 
     if CP.flags & HyundaiFlags.CANFD:
-      self.STEER_MAX = 270
+      # heavier CAN FD cars where 270 saturates in ordinary turns get the CAN default, see HyundaiFlags.CANFD_ALT_LIMITS
+      self.STEER_MAX = 384 if CP.flags & HyundaiFlags.CANFD_ALT_LIMITS else 270
       self.STEER_DRIVER_ALLOWANCE = 250
       self.STEER_DRIVER_MULTIPLIER = 2
       self.STEER_THRESHOLD = 250
@@ -67,6 +68,7 @@ class HyundaiSafetyFlags(IntFlag):
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CANFD_CCNC = 1024
+  CANFD_ALT_LIMITS = 2048
 
 
 # Hyundai/Kia/Genesis SCC (Smart Cruise Control) and steering architecture:
@@ -153,6 +155,10 @@ class HyundaiFlags(IntFlag):
   # ccNC (connected car navigation cockpit) cars with LFA steering: the camera sends the cluster's HUD in
   # CCNC_0x161/CCNC_0x162 and faults if it sees the MDPS steering for someone else
   CCNC = 2 ** 28
+
+  # CAN FD cars that need more steering torque than the CAN FD default of 270 to reach normal lateral acceleration
+  # (2025 Kia Carnival: ~1.75 m/s^2 at 270)
+  CANFD_ALT_LIMITS = 2 ** 29
 
 
 @dataclass
@@ -575,6 +581,7 @@ class CAR(Platforms):
       HyundaiCarDocs("Kia Carnival Hybrid (with HDA II) 2025-26", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q])),
     ],
     KIA_CARNIVAL_4TH_GEN.specs,
+    flags=HyundaiFlags.CANFD_ALT_LIMITS,
   )
 
   # Genesis

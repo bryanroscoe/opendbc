@@ -201,6 +201,23 @@ class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase)
           self.assertTrue(self._tx(self.packer.make_can_msg_safety(name, bus, {})))
 
 
+# 2025 Kia Carnival: ccNC with the higher CAN FD steering torque limit
+@parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
+class TestHyundaiCanfdLFASteeringCcncAltLimits(TestHyundaiCanfdLFASteeringCcnc):
+
+  MAX_TORQUE_LOOKUP = [0], [384]
+
+  @classmethod
+  def setUpClass(cls):
+    if cls.__name__ == "TestHyundaiCanfdLFASteeringCcncAltLimits":
+      raise unittest.SkipTest
+    super().setUpClass()
+
+  @property
+  def SAFETY_PARAM(self):
+    return HyundaiSafetyFlags.CANFD_ALT_BUTTONS | HyundaiSafetyFlags.CANFD_CCNC | HyundaiSafetyFlags.CANFD_ALT_LIMITS | self.EXTRA_SAFETY_PARAM
+
+
 class TestHyundaiCanfdLKASteeringStdButtonsBase(TestHyundaiCanfdBase):
   def test_no_acc_cancel(self):
     # LKA steering cars with CRUISE_BUTTONS cancel with buttons, SCC_CONTROL must not be sent without longitudinal

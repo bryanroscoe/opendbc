@@ -8,7 +8,7 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai import hyundaicanfd
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
-from opendbc.car.hyundai.values import CAR, DBC, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
+from opendbc.car.hyundai.values import CAR, DBC, CarControllerParams, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                          PLATFORM_CODE_ECUS, HYUNDAI_VERSION_REQUEST_LONG, \
                                          HyundaiFlags, get_platform_codes, HyundaiSafetyFlags, match_fw_to_car_fuzzy
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
@@ -94,6 +94,17 @@ class TestHyundaiFingerprint(unittest.TestCase):
         alt_buttons = car_model in CANFD_LKA_STEER_ALT_BUTTONS_CAR and not has_std_buttons
         assert bool(CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS) == alt_buttons
         assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_BUTTONS) == alt_buttons
+
+  def test_canfd_alt_limits(self):
+    # CAN FD platforms with the higher steering torque limit set the matching panda safety param
+    for car_model in CAR:
+      CP = CarInterface.get_params(car_model, gen_empty_fingerprint(), [], False, False, False)
+      if not CP.flags & HyundaiFlags.CANFD:
+        continue
+      alt = bool(CP.flags & HyundaiFlags.CANFD_ALT_LIMITS)
+      assert alt == bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_ALT_LIMITS)
+      assert CarControllerParams(CP).STEER_MAX == (384 if alt else 270)
+    assert CAR.KIA_CARNIVAL_2025.config.flags & HyundaiFlags.CANFD_ALT_LIMITS
 
   def test_ccnc_detection(self):
     # ccNC handling is only for known LFA steering platforms whose camera sends CCNC_0x161/CCNC_0x162
