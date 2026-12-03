@@ -8,7 +8,7 @@ from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai import hyundaicanfd
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
+from opendbc.car.hyundai.radar_interface import CANFD_RADAR_START_ADDR, RADAR_START_ADDR, RadarInterface
 from opendbc.car.hyundai.values import CAR, DBC, CarControllerParams, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                          PLATFORM_CODE_ECUS, HYUNDAI_VERSION_REQUEST_LONG, \
                                          HyundaiFlags, get_platform_codes, HyundaiSafetyFlags, match_fw_to_car_fuzzy
@@ -371,6 +371,37 @@ class TestHyundaiFingerprint(unittest.TestCase):
     parser_ecan.update([(10, hud_msgs)])
     assert parser_ecan.vl["CCNC_0x161"]["ALERTS_2"] == 3
     assert parser_ecan.vl["CCNC_0x161"]["SOUNDS_2"] == 1
+
+  def test_canfd_radar(self):
+    # The 2025 Carnival's front radar tracks are on bus 1 at 0x3A5-0x3C4
+    for has_radar in (False, True):
+      fingerprint = gen_empty_fingerprint()
+      if has_radar:
+        fingerprint[1].update({addr: 24 for addr in range(CANFD_RADAR_START_ADDR, CANFD_RADAR_START_ADDR + 32)})
+      CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)
+      assert CP.radarUnavailable != has_radar
+      # other CAN FD platforms have no radar DBC
+      assert CarInterface.get_params(CAR.KIA_EV6, fingerprint, [], False, False, False).radarUnavailable
+
+    radar_dbc = DBC[CAR.KIA_CARNIVAL_2025][Bus.radar]
+    packer = CANPacker(radar_dbc)
+    RI = RadarInterface(CP)
+    addr = CANFD_RADAR_START_ADDR
+
+    def update(t, age, long_dist, lat_dist=0.0, rel_speed=0.0):
+      track = {"AGE": age, "LONG_DIST": long_dist, "LAT_DIST": lat_dist, "REL_SPEED": rel_speed, "STATE": 0x23 if long_dist else 0}
+      frames = [packer.make_can_msg(f"RADAR_TRACK_{a:x}", 1, track if a == addr else {}) for a in range(addr, addr + 32)]
+      ret = RI.update([(int(t * 5e7), frames)])  # 20 Hz
+      assert ret is not None and not ret.errors.canError
+      return ret.points
+
+    pts = update(1, 10, 25.5, -3.2, -1.25)
+    assert len(pts) == 1
+    assert (round(pts[0].dRel, 2), round(pts[0].yRel, 2), round(pts[0].vRel, 2)) == (25.5, -3.2, -1.25)
+    track = pts[0].trackId
+    assert update(2, 11, 25.4)[0].trackId == track  # same object while its age goes up
+    assert update(3, 2, 60.0)[0].trackId != track  # age restarted: a new object
+    assert len(update(4, 0, 0.0)) == 0  # empty track
 
   def test_lka_steer_acc_cancel(self):
     # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields
