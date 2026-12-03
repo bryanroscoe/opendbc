@@ -202,12 +202,16 @@ class TestHyundaiFingerprint(unittest.TestCase):
       (75, 80, False, (75 * mph, 80 * mph)),
       (60, 55, False, (60 * mph, 55 * mph)),   # a negative offset set in the car
       (60, 20, False, (60 * mph, 60 * mph)),   # an offset the car cannot have: use the limit itself
+      (30, 20, False, (30 * mph, 30 * mph)),   # 20 is the target's value for no limit
+      (30, 36, False, (30 * mph, 30 * mph)),
+      (15, 0, False, (15 * mph, 15 * mph)),
       (0, 20, False, (0, 0)),                  # no limit shown
       (5, 20, False, (0, 0)),                  # car park signs
       (47, 52, False, (0, 0)),
       (90, 95, False, (0, 0)),
       (253, 20, False, (0, 0)), (254, 20, False, (0, 0)), (255, 20, False, (0, 0)),
       (50, 60, True, (50 / 3.6, 60 / 3.6)),
+      (50, 61, True, (50 / 3.6, 50 / 3.6)),
       (15, 20, True, (0, 0)),
     ):
       got = parse({"ISLW_SpdCluMainDis": limit, "ISLA_SpdwOffst": target}, is_metric)
@@ -234,12 +238,21 @@ class TestHyundaiFingerprint(unittest.TestCase):
       assert not CI.CS.is_metric
       assert abs(CI.CS.speed_limit - expected[0]) < 1e-3 and abs(CI.CS.speed_limit_target - expected[1]) < 1e-3
 
+    # a limit the camera stopped sending is dropped after a second
+    for dt, expected in ((int(0.9e9), 25 * mph), (int(1.1e9), 0)):
+      CI.update([(t + dt, [buttons()])])
+      assert abs(CI.CS.speed_limit - expected) < 1e-3
+
     # the message is optional: without it there is no limit, and it is never why the camera bus is invalid
-    CI = CarInterface(CP)
-    for t in (1, 2):
-      CI.update([(t, [buttons()])])
-    assert (CI.CS.speed_limit, CI.CS.speed_limit_target) == (0, 0)
-    assert CI.can_parsers[Bus.cam].message_states[0x1FA].ignore_alive
+    valid = []
+    for with_limit in (False, True):
+      CI = CarInterface(CP)
+      for t in range(1, 300):
+        CI.update([(int(t * 1e7), [buttons()] + ([CanData(*limit_msg)] if with_limit else []))])
+      assert (CI.CS.speed_limit > 0) == with_limit
+      assert CI.can_parsers[Bus.cam].message_states[0x1FA].valid(int(300 * 1e7), False)
+      valid.append(CI.can_parsers[Bus.cam].can_valid)
+    assert valid[0] == valid[1]
 
     # only ccNC cars read it
     CP = CarInterface.get_params(CAR.KIA_EV6, gen_empty_fingerprint(), [], False, False, False)
