@@ -60,6 +60,10 @@ class CarState(CarStateBase):
     self.ccnc_162 = {}
     self.mdps = {}
     self.brake_pressed_prev = False
+
+    # the speed limit the camera shows on the cluster, and the car's own target for it, m/s (0: none)
+    self.speed_limit = 0.0
+    self.speed_limit_target = 0.0
     self.standstill_prev = True
 
     # On some cars, CLU15->CF_Clu_VehicleSpeed can oscillate faster than the dash updates. Sample at 5 Hz
@@ -301,6 +305,9 @@ class CarState(CarStateBase):
       self.ccnc_161 = copy.copy(cp_cam.vl["CCNC_0x161"])
       self.ccnc_162 = copy.copy(cp_cam.vl["CCNC_0x162"])
       self.mdps = copy.copy(cp.vl["MDPS"])
+      # the limit is in the cluster's unit: wait until that is known
+      if cp.ts_nanos["CRUISE_BUTTONS_ALT"]["DISTANCE_UNIT"] > 0:
+        self.speed_limit, self.speed_limit_target = self.parse_speed_limit(cp_cam.vl["FR_CMR_02_100ms"], self.is_metric)
 
     if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
       self.lfa_block_msg = copy.copy(cp_cam.vl["CAM_0x362"] if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT
@@ -314,8 +321,28 @@ class CarState(CarStateBase):
 
     return ret
 
+  @staticmethod
+  def parse_speed_limit(msg, is_metric: bool) -> tuple[float, float]:
+    """The speed limit the camera shows on the cluster (road signs and the navigation map) and the speed the car's
+    own speed limit assist would set for it (the limit plus the offset chosen in the car's menu), in m/s.
+    (0, 0) when the camera shows no limit, or one that is not a plausible posted limit."""
+    limit = msg["ISLW_SpdCluMainDis"]
+    low, high, max_offset = (20, 140, 20) if is_metric else (15, 85, 15)
+    if not (low <= limit <= high) or limit % 5 != 0:
+      return 0.0, 0.0
+
+    target = msg["ISLA_SpdwOffst"]
+    if abs(target - limit) > max_offset:
+      target = limit
+    conv = CV.KPH_TO_MS if is_metric else CV.MPH_TO_MS
+    return limit * conv, target * conv
+
   def get_can_parsers_canfd(self, CP):
     msgs = []
+    cam_msgs = []
+    if CP.flags & HyundaiFlags.CCNC:
+      # only read for the speed limit: never let it make the car's data invalid
+      cam_msgs += [("FR_CMR_02_100ms", float('nan'))]
     if not (CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       # TODO: this can be removed once we add dynamic support to vl_all
       msgs += [
@@ -324,7 +351,7 @@ class CarState(CarStateBase):
       ]
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus(CP).CAM),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM),
     }
 
   def get_can_parsers(self, CP):
