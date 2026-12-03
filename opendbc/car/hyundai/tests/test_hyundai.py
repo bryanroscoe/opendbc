@@ -193,6 +193,58 @@ class TestHyundaiFingerprint(unittest.TestCase):
     out = run([[(0, 1, 0)], [(0, 1, 0)], [(2, 1, 0)], [(0, 1, 0)]])
     assert out[3] == (True, True, released)
 
+  def test_speed_limit(self):
+    # ccNC cars read the speed limit the camera shows on the cluster, and the car's own target for it
+    mph = 0.44704
+    parse = CarInterface.CarState.parse_speed_limit
+    for limit, target, is_metric, expected in (
+      (45, 50, False, (45 * mph, 50 * mph)),
+      (75, 80, False, (75 * mph, 80 * mph)),
+      (60, 55, False, (60 * mph, 55 * mph)),   # a negative offset set in the car
+      (60, 20, False, (60 * mph, 60 * mph)),   # an offset the car cannot have: use the limit itself
+      (0, 20, False, (0, 0)),                  # no limit shown
+      (5, 20, False, (0, 0)),                  # car park signs
+      (47, 52, False, (0, 0)),
+      (90, 95, False, (0, 0)),
+      (253, 20, False, (0, 0)), (254, 20, False, (0, 0)), (255, 20, False, (0, 0)),
+      (50, 60, True, (50 / 3.6, 60 / 3.6)),
+      (15, 20, True, (0, 0)),
+    ):
+      got = parse({"ISLW_SpdCluMainDis": limit, "ISLA_SpdwOffst": target}, is_metric)
+      assert abs(got[0] - expected[0]) < 1e-3 and abs(got[1] - expected[1]) < 1e-3, (limit, target, is_metric, got)
+
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[CanBus(None, fingerprint).CAM].update({0x161: 32, 0x162: 32})
+    CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], True, False, False)
+    CAN = CanBus(CP)
+    packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
+    CI = CarInterface(CP)
+
+    def buttons():
+      return CanData(*packer.make_can_msg("CRUISE_BUTTONS_ALT", CAN.ECAN, {"DISTANCE_UNIT": 1}))  # mph
+
+    # no limit until the cluster's unit is known: 45 would be read as km/h
+    limit_msg = packer.make_can_msg("FR_CMR_02_100ms", CAN.CAM, {"ISLW_SpdCluMainDis": 45, "ISLA_SpdwOffst": 50})
+    CI.update([(1, [CanData(*limit_msg)])])
+    assert (CI.CS.speed_limit, CI.CS.speed_limit_target) == (0, 0)
+
+    for t, (limit, expected) in enumerate(((45, (45 * mph, 50 * mph)), (0, (0, 0)), (25, (25 * mph, 30 * mph))), 2):
+      limit_msg = packer.make_can_msg("FR_CMR_02_100ms", CAN.CAM, {"ISLW_SpdCluMainDis": limit, "ISLA_SpdwOffst": max(limit + 5, 20)})
+      CI.update([(t, [buttons(), CanData(*limit_msg)])])
+      assert not CI.CS.is_metric
+      assert abs(CI.CS.speed_limit - expected[0]) < 1e-3 and abs(CI.CS.speed_limit_target - expected[1]) < 1e-3
+
+    # the message is optional: without it there is no limit, and it is never why the camera bus is invalid
+    CI = CarInterface(CP)
+    for t in (1, 2):
+      CI.update([(t, [buttons()])])
+    assert (CI.CS.speed_limit, CI.CS.speed_limit_target) == (0, 0)
+    assert CI.can_parsers[Bus.cam].message_states[0x1FA].ignore_alive
+
+    # only ccNC cars read it
+    CP = CarInterface.get_params(CAR.KIA_EV6, gen_empty_fingerprint(), [], False, False, False)
+    assert 0x1FA not in CarInterface(CP).can_parsers[Bus.cam].message_states
+
   def test_ccnc_hud(self):
     # The cruise display follows openpilot with openpilot longitudinal, and is the camera's own otherwise
     fingerprint = gen_empty_fingerprint()
