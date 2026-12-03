@@ -582,6 +582,7 @@ class CAR(Platforms):
     ],
     KIA_CARNIVAL_4TH_GEN.specs,
     flags=HyundaiFlags.CANFD_ALT_LIMITS,
+    dbc_dict={Bus.pt: "hyundai_canfd_generated", Bus.radar: "hyundai_canfd_radar_generated"},
   )
 
   # Genesis
