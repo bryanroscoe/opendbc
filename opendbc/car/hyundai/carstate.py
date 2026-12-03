@@ -59,6 +59,8 @@ class CarState(CarStateBase):
     self.ccnc_161 = {}
     self.ccnc_162 = {}
     self.mdps = {}
+    self.brake_pressed_prev = False
+    self.standstill_prev = True
 
     # On some cars, CLU15->CF_Clu_VehicleSpeed can oscillate faster than the dash updates. Sample at 5 Hz
     self.cluster_speed = 0
@@ -219,7 +221,15 @@ class CarState(CarStateBase):
     else:
       ret.gasPressed = bool(cp.vl[self.accelerator_msg_canfd]["ACCELERATOR_PEDAL_PRESSED"])
 
-    ret.brakePressed = cp.vl["TCS"]["DriverBraking"] == 1
+    # panda takes controls on the release of set or resume, and drops them on every message that arrives while the
+    # brake is pressed with the car moving. It handles the messages one at a time, this a batch of them, so a button
+    # released a few ms before the brake comes off, or before the car comes to rest, is refused by panda but looks
+    # like a clean release here. Engaged without panda, every LFA and SCC_CONTROL frame is blocked, and after 0.5 s
+    # without them the MDPS and ESC latch faults until the car is restarted. So the brake counts as pressed, and
+    # the car as moving, if they were at any point in this batch or the one before.
+    brake_pressed = cp.vl["TCS"]["DriverBraking"] == 1 or 1 in cp.vl_all["TCS"]["DriverBraking"]
+    ret.brakePressed = brake_pressed or self.brake_pressed_prev
+    self.brake_pressed_prev = brake_pressed
 
     ret.doorOpen = cp.vl["DOORS_SEATBELTS"]["DRIVER_DOOR"] == 1
     ret.seatbeltUnlatched = cp.vl["DOORS_SEATBELTS"]["DRIVER_SEATBELT"] == 0
@@ -234,8 +244,11 @@ class CarState(CarStateBase):
       cp.vl["WHEEL_SPEEDS"]["WHL_SpdRLVal"],
       cp.vl["WHEEL_SPEEDS"]["WHL_SpdRRVal"],
     )
-    ret.standstill = cp.vl["WHEEL_SPEEDS"]["WHL_SpdFLVal"] <= STANDSTILL_THRESHOLD and cp.vl["WHEEL_SPEEDS"]["WHL_SpdFRVal"] <= STANDSTILL_THRESHOLD and \
-                     cp.vl["WHEEL_SPEEDS"]["WHL_SpdRLVal"] <= STANDSTILL_THRESHOLD and cp.vl["WHEEL_SPEEDS"]["WHL_SpdRRVal"] <= STANDSTILL_THRESHOLD
+    # at rest only if no wheel moved in this batch of messages or the one before, see brakePressed
+    standstill = all(max([cp.vl["WHEEL_SPEEDS"][sig], *cp.vl_all["WHEEL_SPEEDS"][sig]]) <= STANDSTILL_THRESHOLD
+                     for sig in ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"))
+    ret.standstill = standstill and self.standstill_prev
+    self.standstill_prev = standstill
 
     ret.steeringRateDeg = cp.vl["STEERING_SENSORS"]["STEERING_RATE"]
     ret.steeringAngleDeg = cp.vl["STEERING_SENSORS"]["STEERING_ANGLE"]
