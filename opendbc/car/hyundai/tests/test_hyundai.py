@@ -2,7 +2,8 @@ import unittest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint
-from opendbc.car.structs import CarControl, CarParams
+from opendbc.car.can_definitions import CanData
+from opendbc.car.structs import CarControl, CarParams, CarState
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai import hyundaicanfd
@@ -51,6 +52,9 @@ CAN_FEATURE_FLAGS = (HyundaiFlags.CLUSTER_GEARS | HyundaiFlags.TCU_GEARS | Hyund
 
 def cars_with(flags):
   return {c for c in CAR if c.config.flags & flags}
+
+
+ButtonType = CarState.ButtonEvent.Type
 
 
 class TestHyundaiFingerprint(unittest.TestCase):
@@ -135,6 +139,60 @@ class TestHyundaiFingerprint(unittest.TestCase):
       assert CP.openpilotLongitudinalControl != lka_steering
       assert bool(CP.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.LONG) != lka_steering
 
+  def test_canfd_engage_matches_panda(self):
+    # panda handles CAN messages one at a time, openpilot a batch. A set button released just before the brake comes
+    # off, or just before the car comes to rest, is refused by panda and must not look like a clean release here:
+    # engaged without panda, every LFA and SCC_CONTROL frame is blocked and the MDPS and ESC latch faults
+    fingerprint = gen_empty_fingerprint()
+    cam = CanBus(None, fingerprint).CAM
+    fingerprint[cam].update({0x161: 32, 0x162: 32})
+    CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], True, False, False)
+    CAN = CanBus(CP)
+    packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
+    wheels = ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal")
+
+    def run(batches):
+      # each batch is a list of (button, braking, wheel speed) samples in the order they arrive
+      CI = CarInterface(CP)
+      out = []
+      for t, samples in enumerate(batches, 1):
+        msgs = []
+        for button, braking, speed in samples:
+          msgs += [packer.make_can_msg("CRUISE_BUTTONS_ALT", CAN.ECAN, {"CRUISE_BUTTONS": button}),
+                   packer.make_can_msg("TCS", CAN.ECAN, {"DriverBraking": braking}),
+                   packer.make_can_msg("WHEEL_SPEEDS", CAN.ECAN, dict.fromkeys(wheels, speed))]
+        CS = CI.update([(t, [CanData(*m) for m in msgs])])
+        out.append((CS.brakePressed, CS.standstill, [(b.type, b.pressed) for b in CS.buttonEvents]))
+      return out
+
+    released = [(ButtonType.decelCruise, False)]
+
+    # set and brake released together while moving, the button first
+    out = run([[(0, 0, 30)], [(2, 1, 30)], [(0, 1, 30), (0, 0, 30)], [(0, 0, 30)], [(0, 0, 30)]])
+    assert out[2] == (True, False, released)
+    assert out[4][:2] == (False, False)
+
+    # set released while braking to a stop, just before the car comes to rest
+    out = run([[(0, 0, 5)], [(2, 1, 5)], [(0, 1, 5), (0, 1, 0)], [(0, 1, 0)], [(0, 1, 0)]])
+    assert out[2] == (True, False, released)
+    assert out[4][:2] == (True, True)
+
+    # a brake tap that starts and ends inside one batch, around the release
+    out = run([[(0, 0, 30)], [(2, 0, 30)], [(2, 1, 30), (0, 1, 30), (0, 0, 30)], [(0, 0, 30)], [(0, 0, 30)]])
+    assert out[2] == (True, False, released)
+    assert out[4][:2] == (False, False)
+
+    # the brake still pressed in the batch before the release
+    out = run([[(0, 0, 30)], [(2, 1, 30)], [(0, 0, 30)], [(0, 0, 30)]])
+    assert out[2] == (True, False, released)
+    assert out[3][:2] == (False, False)
+
+    # nothing held when the brake was off all along, or when holding the brake at a standstill
+    out = run([[(0, 0, 30)], [(2, 0, 30)], [(0, 0, 30)]])
+    assert out[2] == (False, False, released)
+    out = run([[(0, 1, 0)], [(0, 1, 0)], [(2, 1, 0)], [(0, 1, 0)]])
+    assert out[3] == (True, True, released)
+
   def test_ccnc_hud(self):
     # The cruise display follows openpilot with openpilot longitudinal, and is the camera's own otherwise
     fingerprint = gen_empty_fingerprint()
@@ -187,7 +245,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     assert (m161["SETSPEED"], m161["SETSPEED_SPEED"], m161["DISTANCE"], m161["DISTANCE_CAR"], m162["LEAD"]) == (0, 255, 0, 0, 0)
 
   def test_ccnc_messages(self):
-    # ccNC MDPS/HUD copies auto-increment alive counters instead of mirroring asynchronous camera counters
+    # the HUD copies mirror the camera's alive counters, the MDPS copy counts on its own
     fingerprint = gen_empty_fingerprint()
     cam = CanBus(None, fingerprint).CAM
     fingerprint[cam].update({0x161: 32, 0x162: 32})
@@ -236,9 +294,10 @@ class TestHyundaiFingerprint(unittest.TestCase):
       c161_counters.append(int(out_161["COUNTER"]))
       c162_counters.append(int(out_162["COUNTER"]))
 
+    # the MDPS copy counts on its own; the HUD messages must carry the camera's count or the camera faults
     assert mdps_counters == [0, 1, 2]
-    assert c161_counters == [0, 1, 2]
-    assert c162_counters == [0, 1, 2]
+    assert c161_counters == [7, 7, 9]
+    assert c162_counters == [7, 7, 9]
 
     # Non-DAW alerts on ALERTS_2 are preserved
     msg_161_other = {**msg_161_in, "ALERTS_2": 3, "SOUNDS_2": 1}
