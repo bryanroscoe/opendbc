@@ -305,9 +305,13 @@ class CarState(CarStateBase):
       self.ccnc_161 = copy.copy(cp_cam.vl["CCNC_0x161"])
       self.ccnc_162 = copy.copy(cp_cam.vl["CCNC_0x162"])
       self.mdps = copy.copy(cp.vl["MDPS"])
-      # the limit is in the cluster's unit: wait until that is known
-      if cp.ts_nanos["CRUISE_BUTTONS_ALT"]["DISTANCE_UNIT"] > 0:
+      # the limit is in the cluster's unit, so that must be known. A limit not sent for a second is gone
+      unit_nanos = cp.ts_nanos["CRUISE_BUTTONS_ALT"]["DISTANCE_UNIT"]
+      limit_nanos = cp_cam.ts_nanos["FR_CMR_02_100ms"]["ISLW_SpdCluMainDis"]
+      if 0 < unit_nanos < limit_nanos + 1e9:
         self.speed_limit, self.speed_limit_target = self.parse_speed_limit(cp_cam.vl["FR_CMR_02_100ms"], self.is_metric)
+      else:
+        self.speed_limit, self.speed_limit_target = 0.0, 0.0
 
     if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG:
       self.lfa_block_msg = copy.copy(cp_cam.vl["CAM_0x362"] if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT
@@ -327,7 +331,8 @@ class CarState(CarStateBase):
     own speed limit assist would set for it (the limit plus the offset chosen in the car's menu), in m/s.
     (0, 0) when the camera shows no limit, or one that is not a plausible posted limit."""
     limit = msg["ISLW_SpdCluMainDis"]
-    low, high, max_offset = (20, 140, 20) if is_metric else (15, 85, 15)
+    # the car's offset menu goes from -10 to +10 km/h, or -5 to +5 mph
+    low, high, max_offset = (20, 140, 10) if is_metric else (15, 85, 5)
     if not (low <= limit <= high) or limit % 5 != 0:
       return 0.0, 0.0
 
