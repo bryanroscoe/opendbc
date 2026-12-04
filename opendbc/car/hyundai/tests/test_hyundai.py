@@ -6,6 +6,7 @@ from opendbc.car.can_definitions import CanData
 from opendbc.car.structs import CarControl, CarParams, CarState
 from opendbc.car.fw_versions import build_fw_dict
 from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.hyundai.carstate import CarState as HyundaiCarState
 from opendbc.car.hyundai import hyundaicanfd
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
@@ -196,7 +197,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
   def test_speed_limit(self):
     # ccNC cars read the speed limit the camera shows on the cluster, and the car's own target for it
     mph = 0.44704
-    parse = CarInterface.CarState.parse_speed_limit
+    parse = HyundaiCarState.parse_speed_limit
     for limit, target, is_metric, expected in (
       (45, 50, False, (45 * mph, 50 * mph)),
       (75, 80, False, (75 * mph, 80 * mph)),
@@ -224,24 +225,28 @@ class TestHyundaiFingerprint(unittest.TestCase):
     packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
     CI = CarInterface(CP)
 
+    def state(CI) -> HyundaiCarState:
+      assert isinstance(CI.CS, HyundaiCarState)
+      return CI.CS
+
     def buttons():
       return CanData(*packer.make_can_msg("CRUISE_BUTTONS_ALT", CAN.ECAN, {"DISTANCE_UNIT": 1}))  # mph
 
     # no limit until the cluster's unit is known: 45 would be read as km/h
     limit_msg = packer.make_can_msg("FR_CMR_02_100ms", CAN.CAM, {"ISLW_SpdCluMainDis": 45, "ISLA_SpdwOffst": 50})
     CI.update([(1, [CanData(*limit_msg)])])
-    assert (CI.CS.speed_limit, CI.CS.speed_limit_target) == (0, 0)
+    assert (state(CI).speed_limit, state(CI).speed_limit_target) == (0, 0)
 
     for t, (limit, expected) in enumerate(((45, (45 * mph, 50 * mph)), (0, (0, 0)), (25, (25 * mph, 30 * mph))), 2):
       limit_msg = packer.make_can_msg("FR_CMR_02_100ms", CAN.CAM, {"ISLW_SpdCluMainDis": limit, "ISLA_SpdwOffst": max(limit + 5, 20)})
       CI.update([(t, [buttons(), CanData(*limit_msg)])])
-      assert not CI.CS.is_metric
-      assert abs(CI.CS.speed_limit - expected[0]) < 1e-3 and abs(CI.CS.speed_limit_target - expected[1]) < 1e-3
+      assert not state(CI).is_metric
+      assert abs(state(CI).speed_limit - expected[0]) < 1e-3 and abs(state(CI).speed_limit_target - expected[1]) < 1e-3
 
     # a limit the camera stopped sending is dropped after a second
     for dt, expected in ((int(0.9e9), 25 * mph), (int(1.1e9), 0)):
       CI.update([(t + dt, [buttons()])])
-      assert abs(CI.CS.speed_limit - expected) < 1e-3
+      assert abs(state(CI).speed_limit - expected) < 1e-3
 
     # the message is optional: without it there is no limit, and it is never why the camera bus is invalid
     valid = []
@@ -249,7 +254,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
       CI = CarInterface(CP)
       for t in range(1, 300):
         CI.update([(int(t * 1e7), [buttons()] + ([CanData(*limit_msg)] if with_limit else []))])
-      assert (CI.CS.speed_limit > 0) == with_limit
+      assert (state(CI).speed_limit > 0) == with_limit
       assert CI.can_parsers[Bus.cam].message_states[0x1FA].valid(int(300 * 1e7), False)
       valid.append(CI.can_parsers[Bus.cam].can_valid)
     assert valid[0] == valid[1]
