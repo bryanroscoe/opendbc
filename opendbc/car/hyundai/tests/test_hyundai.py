@@ -9,7 +9,7 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.carstate import CarState as HyundaiCarState
 from opendbc.car.hyundai import hyundaicanfd
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.radar_interface import CANFD_RADAR_START_ADDR, RADAR_START_ADDR, RadarInterface
+from opendbc.car.hyundai.radar_interface import CANFD_RADAR_START_ADDR, RADAR_MSG_COUNT, RADAR_START_ADDR, RadarInterface
 from opendbc.car.hyundai.values import CAR, DBC, CarControllerParams, DATE_FW_ECUS, CANFD_FUZZY_WHITELIST, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                          PLATFORM_CODE_ECUS, HYUNDAI_VERSION_REQUEST_LONG, \
                                          HyundaiFlags, get_platform_codes, HyundaiSafetyFlags, match_fw_to_car_fuzzy
@@ -377,36 +377,98 @@ class TestHyundaiFingerprint(unittest.TestCase):
     assert parser_ecan.vl["CCNC_0x161"]["ALERTS_2"] == 3
     assert parser_ecan.vl["CCNC_0x161"]["SOUNDS_2"] == 1
 
-  def test_canfd_radar(self):
-    # The 2025 Carnival's front radar tracks are on bus 1 at 0x3A5-0x3C4
-    for has_radar in (False, True):
+  def test_canfd_radar_available(self):
+    # The 2025 Carnival's front radar tracks: 32 messages of 24 bytes on bus 1 at 0x3A5-0x3C4, on LFA steering cars
+    radar_addrs = range(CANFD_RADAR_START_ADDR, CANFD_RADAR_START_ADDR + RADAR_MSG_COUNT)
+
+    def radar_unavailable(car=CAR.KIA_CARNIVAL_2025, tracks=None, lka_steering=False):
       fingerprint = gen_empty_fingerprint()
-      if has_radar:
-        fingerprint[1].update({addr: 24 for addr in range(CANFD_RADAR_START_ADDR, CANFD_RADAR_START_ADDR + 32)})
-      CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)
-      assert CP.radarUnavailable != has_radar
-      # other CAN FD platforms have no radar DBC
-      assert CarInterface.get_params(CAR.KIA_EV6, fingerprint, [], False, False, False).radarUnavailable
+      fingerprint[1].update({addr: 24 for addr in radar_addrs} if tracks is None else tracks)
+      if lka_steering:
+        fingerprint[CanBus(None, fingerprint).CAM][0x110] = 32  # LKAS_ALT
+      return CarInterface.get_params(car, fingerprint, [], False, False, False).radarUnavailable
 
-    radar_dbc = DBC[CAR.KIA_CARNIVAL_2025][Bus.radar]
-    packer = CANPacker(radar_dbc)
+    assert not radar_unavailable()
+    assert radar_unavailable(tracks={})
+    # every track has to be there, with the length the DBC was decoded for
+    assert radar_unavailable(tracks={addr: 24 for addr in radar_addrs[:-1]})
+    assert radar_unavailable(tracks={addr: 32 for addr in radar_addrs})
+    assert radar_unavailable(tracks={addr: 16 if addr == radar_addrs[5] else 24 for addr in radar_addrs})
+    # LKA steering (HDA II) cars have the E-CAN on bus 1
+    assert radar_unavailable(lka_steering=True)
+    # other CAN FD platforms have no radar DBC
+    assert radar_unavailable(car=CAR.KIA_EV6)
+
+    # without the tracks the radar interface publishes nothing from the bus
+    fingerprint = gen_empty_fingerprint()
+    assert RadarInterface(CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)).rcp is None
+
+  def test_canfd_radar_tracks(self):
+    # Only confirmed tracks the radar classes as moving are published: radard takes any point close ahead as a lead
+    # below 4 m/s, and most tracks are parked cars, poles and guard rails or tracks too new to be classified
+    radar_addrs = range(CANFD_RADAR_START_ADDR, CANFD_RADAR_START_ADDR + RADAR_MSG_COUNT)
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[1].update({addr: 24 for addr in radar_addrs})
+    CP = CarInterface.get_params(CAR.KIA_CARNIVAL_2025, fingerprint, [], False, False, False)
+    packer = CANPacker(DBC[CAR.KIA_CARNIVAL_2025][Bus.radar])
     RI = RadarInterface(CP)
-    addr = CANFD_RADAR_START_ADDR
+    first, second = radar_addrs[0], radar_addrs[7]
+    frame = 0
 
-    def update(t, age, long_dist, lat_dist=0.0, rel_speed=0.0):
-      track = {"AGE": age, "LONG_DIST": long_dist, "LAT_DIST": lat_dist, "REL_SPEED": rel_speed}
-      frames = [packer.make_can_msg(f"RADAR_TRACK_{a:x}", 1, track if a == addr else {}) for a in range(addr, addr + 32)]
-      ret = RI.update([(int(t * 5e7), frames)])  # 20 Hz
+    def update(*tracks):
+      # tracks go in the first and the second slot, all other slots are empty
+      nonlocal frame
+      frame += 1
+      slots = dict(zip((first, second), tracks, strict=False))
+      msgs = [packer.make_can_msg(f"RADAR_TRACK_{addr:x}", 1, slots.get(addr, {})) for addr in radar_addrs]
+      ret = RI.update([(int(frame * 5e7), msgs)])  # 20 Hz
       assert ret is not None and not ret.errors.canError
       return ret.points
 
-    pts = update(1, 10, 25.5, -3.2, -1.25)
+    def track(status=3, motion_class=2, age=40, long_dist=25.5, **kwargs):
+      return {"TRACK_STATUS": status, "MOTION_CLASS": motion_class, "AGE": age, "LONG_DIST": long_dist, **kwargs}
+
+    # a confirmed moving track
+    pts = update(track(LAT_DIST=-3.2, REL_SPEED=-1.25))
     assert len(pts) == 1
     assert (round(pts[0].dRel, 2), round(pts[0].yRel, 2), round(pts[0].vRel, 2)) == (25.5, -3.2, -1.25)
-    track = pts[0].trackId
-    assert update(2, 11, 25.4)[0].trackId == track  # same object while its age goes up
-    assert update(3, 2, 60.0)[0].trackId != track  # age restarted: a new object
-    assert len(update(4, 0, 0.0)) == 0  # empty track
+    lead = pts[0].trackId
+    ids = {lead}
+
+    # the same object: its age goes up and stops at 255, it coasts for a few scans, it brakes to a stop
+    assert [p.trackId for p in update(track(age=41, long_dist=25.4))] == [lead]
+    assert [p.trackId for p in update(track(status=4, age=42, long_dist=25.3, COAST_COUNT=1))] == [lead]
+    assert [p.trackId for p in update(track(age=255, long_dist=25.2))] == [lead]
+    assert [p.trackId for p in update(track(age=255, long_dist=6.0, REL_SPEED=0.0))] == [lead]
+
+    # not published: stationary, not classified, tentative, the placeholder at the maximum range, empty
+    for hidden in (track(motion_class=1), track(motion_class=0), track(motion_class=3),
+                   track(status=1), track(status=2), track(status=7), track(status=0, age=0, long_dist=409.55),
+                   track(long_dist=0.0), {}):
+      assert len(update(hidden)) == 0, hidden
+      # and the track gets a new id once it is published again
+      pts = update(track(age=255))
+      assert len(pts) == 1 and pts[0].trackId not in ids, hidden
+      ids.add(pts[0].trackId)
+
+    # the radar reuses the slot for another object: the age restarts, and so does the id
+    before = update(track(age=200, long_dist=30.0))[0].trackId
+    after = update(track(age=9, long_dist=80.0))
+    assert len(after) == 1 and after[0].trackId != before and after[0].trackId not in ids
+    assert round(after[0].dRel, 2) == 80.0
+    ids.add(after[0].trackId)
+
+    # a car standing at a light is stationary to the radar until it moves off, a parked car next to it stays hidden
+    assert len(update(track(motion_class=0, age=3, status=2, long_dist=12.0), track(motion_class=1, long_dist=9.0, LAT_DIST=2.5))) == 0
+    assert len(update(track(motion_class=1, age=20, long_dist=12.0), track(motion_class=1, long_dist=9.0, LAT_DIST=2.5))) == 0
+    pts = update(track(motion_class=2, age=90, long_dist=14.0, REL_SPEED=3.3), track(motion_class=1, long_dist=9.0, LAT_DIST=2.5))
+    assert len(pts) == 1 and round(pts[0].dRel, 2) == 14.0 and pts[0].trackId not in ids
+    ids.add(pts[0].trackId)
+
+    # two moving tracks are two points with their own ids
+    pts = update(track(age=91, long_dist=14.2, REL_SPEED=3.5), track(long_dist=40.0, LAT_DIST=-3.5))
+    assert sorted(round(p.dRel, 2) for p in pts) == [14.2, 40.0]
+    assert len({p.trackId for p in pts} | ids) == len(ids) + 1
 
   def test_lka_steer_acc_cancel(self):
     # LKA steering cars cancel with a copy of the ADAS ECU's SCC_CONTROL, changing only the cancel fields

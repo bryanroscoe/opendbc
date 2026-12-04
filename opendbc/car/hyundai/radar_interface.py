@@ -7,7 +7,12 @@ from opendbc.car.hyundai.values import DBC, HyundaiFlags
 
 RADAR_START_ADDR = 0x500
 CANFD_RADAR_START_ADDR = 0x3A5
+CANFD_RADAR_MSG_LEN = 24
 RADAR_MSG_COUNT = 32
+
+# CAN FD front radar tracks (2025 Kia Carnival HDA I), see hyundai_canfd_radar.py for the evidence
+CANFD_TRACK_CONFIRMED = (3, 4)  # TRACK_STATUS: measured this cycle, or coasting on its prediction. 1, 2 and 7 are tentative
+CANFD_TRACK_MOVING = 2  # MOTION_CLASS: 0 not classified (new tracks, oncoming traffic), 1 stationary, 2 moving
 
 # POC for parsing corner radars: https://github.com/commaai/openpilot/pull/24221/
 
@@ -66,12 +71,18 @@ class RadarInterface(RadarInterfaceBase):
     return ret
 
   def _update_canfd_track(self, addr, msg):
-    # an empty track is all zeros, and a track's age restarts when the radar starts tracking a new object
-    if msg['LONG_DIST'] <= 0:
+    # Only confirmed tracks the radar classes as moving become points. Below 4 m/s radard takes any point close ahead
+    # as a lead, and most tracks are parked cars, poles and guard rails (stationary) or tracks under half a second old
+    # (not classified). A lead that brakes to a stop keeps its moving class. A car that was already standing when the
+    # radar first saw it is not published until it moves off, so it is left to vision.
+    # An empty track has LONG_DIST 0.
+    valid = msg['LONG_DIST'] > 0 and msg['TRACK_STATUS'] in CANFD_TRACK_CONFIRMED and msg['MOTION_CLASS'] == CANFD_TRACK_MOVING
+    if not valid:
       self.pts.pop(addr, None)
       self.track_age.pop(addr, None)
       return
 
+    # a track's age restarts when the radar reuses the slot for another object
     if addr not in self.pts or msg['AGE'] < self.track_age.get(addr, 0):
       self.pts[addr] = structs.RadarData.RadarPoint()
       self.pts[addr].trackId = self.track_id
