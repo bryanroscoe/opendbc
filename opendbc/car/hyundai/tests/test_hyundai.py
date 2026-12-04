@@ -389,7 +389,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
     addr = CANFD_RADAR_START_ADDR
 
     def update(t, age, long_dist, lat_dist=0.0, rel_speed=0.0):
-      track = {"AGE": age, "LONG_DIST": long_dist, "LAT_DIST": lat_dist, "REL_SPEED": rel_speed, "STATE": 0x23 if long_dist else 0}
+      track = {"AGE": age, "LONG_DIST": long_dist, "LAT_DIST": lat_dist, "REL_SPEED": rel_speed}
       frames = [packer.make_can_msg(f"RADAR_TRACK_{a:x}", 1, track if a == addr else {}) for a in range(addr, addr + 32)]
       ret = RI.update([(int(t * 5e7), frames)])  # 20 Hz
       assert ret is not None and not ret.errors.canError
