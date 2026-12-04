@@ -2,7 +2,7 @@ from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_LKA_STEER_ALT_BUTTONS_CAR, \
                                        CANFD_CCNC_CAR
-from opendbc.car.hyundai.radar_interface import get_radar_start_addr
+from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR, CANFD_RADAR_START_ADDR, CANFD_RADAR_MSG_LEN, RADAR_MSG_COUNT
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.hyundai.carcontroller import CarController
@@ -144,7 +144,15 @@ class CarInterface(CarInterfaceBase):
 
     # Common longitudinal control setup
 
-    ret.radarUnavailable = get_radar_start_addr(ret) not in fingerprint[1] or Bus.radar not in DBC[ret.carFingerprint]
+    if ret.flags & HyundaiFlags.CANFD:
+      # The CAN FD front radar tracks are known from an LFA steering car, where bus 1 is the camera's link to the radar.
+      # On LKA steering (HDA II) cars bus 1 is the E-CAN. All 32 tracks have to be there with the decoded length.
+      radar_addrs = range(CANFD_RADAR_START_ADDR, CANFD_RADAR_START_ADDR + RADAR_MSG_COUNT)
+      radar_tracks = not (ret.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and \
+                     all(fingerprint[1].get(addr) == CANFD_RADAR_MSG_LEN for addr in radar_addrs)
+    else:
+      radar_tracks = RADAR_START_ADDR in fingerprint[1]
+    ret.radarUnavailable = not radar_tracks or Bus.radar not in DBC[ret.carFingerprint]
     ret.openpilotLongitudinalControl = alpha_long and ret.alphaLongitudinalAvailable
     ret.pcmCruise = not ret.openpilotLongitudinalControl
     ret.longitudinalActuatorDelay = 0.5
