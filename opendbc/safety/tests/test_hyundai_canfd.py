@@ -186,7 +186,7 @@ class TestHyundaiCanfdLFASteeringAltButtons(TestHyundaiCanfdLFASteeringAltButton
   pass
 
 
-# ccNC (e.g. 2025 Kia Carnival HDA I): camera SCC, alt buttons, and the camera's cluster HUD and MDPS view are replaced
+# ccNC (e.g. 2026 Kia Carnival without HDA II): camera SCC, alt buttons, and the camera's cluster HUD and MDPS view are replaced
 @parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
 class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase):
 
@@ -210,7 +210,7 @@ class TestHyundaiCanfdLFASteeringCcnc(TestHyundaiCanfdLFASteeringAltButtonsBase)
       self.assertFalse(self._tx(self.packer.make_can_msg_safety("ADRV_0x160", 0, {})))
 
 
-# 2025 Kia Carnival: ccNC with the higher CAN FD steering torque limit
+# 2026 Kia Carnival without HDA II: ccNC with the higher CAN FD steering torque limit
 @parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
 class TestHyundaiCanfdLFASteeringCcncAltLimits(TestHyundaiCanfdLFASteeringCcnc):
 
@@ -468,7 +468,7 @@ class TestHyundaiCanfdLFASteeringLongAltButtons(TestHyundaiCanfdLFASteeringLongB
     pass
 
 
-# ccNC with openpilot longitudinal (2025 Kia Carnival HDA I): openpilot drives the camera's cruise HUD, and the camera
+# ccNC with openpilot longitudinal (2026 Kia Carnival without HDA II): openpilot drives the camera's cruise HUD, and the camera
 # keeps sending ADRV_0x160
 @parameterized_class([c for c in ALL_GAS_EV_HYBRID_COMBOS if c["SCC_BUS"] == 2])
 class TestHyundaiCanfdLFASteeringCcncLong(TestHyundaiCanfdLFASteeringLongBase, TestHyundaiCanfdLFASteeringAltButtonsBase):

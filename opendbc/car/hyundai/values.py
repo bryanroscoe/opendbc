@@ -157,7 +157,7 @@ class HyundaiFlags(IntFlag):
   CCNC = 2 ** 28
 
   # CAN FD cars that need more steering torque than the CAN FD default of 270 to reach normal lateral acceleration
-  # (2025 Kia Carnival: ~1.75 m/s^2 at 270)
+  # (2026 Kia Carnival: ~1.75 m/s^2 at 270)
   CANFD_ALT_LIMITS = 2 ** 29
 
 
@@ -575,7 +575,7 @@ class CAR(Platforms):
   # 2025 refresh with ccNC: SCC moved from the radar to the camera, and HDA II trims only have the alt buttons message
   KIA_CARNIVAL_2025 = HyundaiCanFDPlatformConfig(
     [
-      HyundaiCarDocs("Kia Carnival (without HDA II) 2025", "Highway Driving Assist", car_parts=CarParts.common([CarHarness.hyundai_k])),
+      HyundaiCarDocs("Kia Carnival (without HDA II) 2026", "Highway Driving Assist", car_parts=CarParts.common([CarHarness.hyundai_k])),
       HyundaiCarDocs("Kia Carnival (with HDA II) 2025", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q])),
       HyundaiCarDocs("Kia Carnival Hybrid (without HDA II) 2025", "Highway Driving Assist", car_parts=CarParts.common([CarHarness.hyundai_k])),
       HyundaiCarDocs("Kia Carnival Hybrid (with HDA II) 2025-26", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q])),

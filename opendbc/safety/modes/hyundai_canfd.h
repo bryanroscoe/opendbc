@@ -168,7 +168,7 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
     .has_steer_req_tolerance = true,
   };
 
-  // heavier cars (2025 Kia Carnival) that saturate at 270 in ordinary turns, same rates
+  // heavier cars (2026 Kia Carnival) that saturate at 270 in ordinary turns, same rates
   const TorqueSteeringLimits HYUNDAI_CANFD_ALT_STEERING_LIMITS = {
     .max_torque = 384,
     .max_rt_delta = 112,

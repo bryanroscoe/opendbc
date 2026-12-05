@@ -185,7 +185,7 @@
 |Kia|Carnival 2022-24|Smart Cruise Control (SCC)|[Upstream](#upstream)|
 |Kia|Carnival (China only) 2023|Smart Cruise Control (SCC)|[Upstream](#upstream)|
 |Kia|Carnival (with HDA II) 2025|Highway Driving Assist II|[Upstream](#upstream)|
-|Kia|Carnival (without HDA II) 2025|Highway Driving Assist|[Upstream](#upstream)|
+|Kia|Carnival (without HDA II) 2026|Highway Driving Assist|[Upstream](#upstream)|
 |Kia|Carnival Hybrid (with HDA II) 2025-26|Highway Driving Assist II|[Upstream](#upstream)|
 |Kia|Carnival Hybrid (without HDA II) 2025|Highway Driving Assist|[Upstream](#upstream)|
 |Kia|Ceed 2019-21|Smart Cruise Control (SCC)|[Upstream](#upstream)|
